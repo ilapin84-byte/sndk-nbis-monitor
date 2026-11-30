@@ -8,6 +8,17 @@ BOT_TOKEN = os.environ["BOT_TOKEN"]
 CHAT_ID = os.environ["CHAT_ID"]
 
 
+WATCHLIST = {
+    "SNDK": "SanDisk",
+    "NBIS": "Nebius",
+    "NVDA": "Nvidia",
+    "MU": "Micron",
+    "TSM": "TSMC",
+    "GOOGL": "Google",
+    "AMZN": "Amazon"
+}
+
+
 def send_message(text):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
@@ -19,109 +30,126 @@ def send_message(text):
         }
     )
 
-    print("Telegram response:")
     print(response.text)
 
 
-# Загружаем данные
-sndk = yf.download(
-    "SNDK",
-    period="1y",
-    auto_adjust=True,
-    progress=False
-)
 
-nbis = yf.download(
-    "NBIS",
-    period="1y",
-    auto_adjust=True,
-    progress=False
-)
+def get_close_prices():
 
+    data = {}
 
-# Проверяем структуру данных
-print("SNDK columns:")
-print(sndk.columns)
+    for ticker in WATCHLIST:
 
-print("NBIS columns:")
-print(nbis.columns)
+        stock = yf.download(
+            ticker,
+            period="1y",
+            auto_adjust=False,
+            progress=False
+        )
 
+        close = stock["Close"]
 
-# Берем цены закрытия
-sndk_close = sndk["Close"].copy()
-nbis_close = nbis["Close"].copy()
+        if hasattr(close, "columns"):
+            close = close[ticker]
 
+        close = close.dropna()
 
-# Если Yahoo вернул MultiIndex
-if hasattr(sndk_close, "columns"):
-    sndk_close = sndk_close["SNDK"]
+        data[ticker] = {
+            "price": float(close.iloc[-1]),
+            "previous": float(close.iloc[-2]),
+            "date": close.index[-1].strftime("%Y-%m-%d")
+        }
 
-if hasattr(nbis_close, "columns"):
-    nbis_close = nbis_close["NBIS"]
+    return data
 
 
-# Убираем пустые значения
-prices = (
-    sndk_close.to_frame("SNDK")
-    .join(
-        nbis_close.to_frame("NBIS"),
-        how="inner"
+
+def get_ratio_history():
+
+    sndk = yf.download(
+        "SNDK",
+        period="1y",
+        auto_adjust=False,
+        progress=False
     )
-    .dropna()
-)
+
+    nbis = yf.download(
+        "NBIS",
+        period="1y",
+        auto_adjust=False,
+        progress=False
+    )
+
+    s = sndk["Close"]
+    n = nbis["Close"]
+
+    if hasattr(s, "columns"):
+        s = s["SNDK"]
+
+    if hasattr(n, "columns"):
+        n = n["NBIS"]
+
+    ratio = (
+        s.to_frame("SNDK")
+        .join(n.to_frame("NBIS"), how="inner")
+        .dropna()
+    )
+
+    ratio["ratio"] = ratio["SNDK"] / ratio["NBIS"]
+
+    return ratio["ratio"]
 
 
-# Ratio
-ratio_history = prices["SNDK"] / prices["NBIS"]
+
+def close_report():
+
+    prices = get_close_prices()
+    ratio = get_ratio_history()
+
+    current = ratio.iloc[-1]
+
+    avg30 = ratio.tail(30).mean()
+    avg90 = ratio.tail(90).mean()
+
+    deviation = ((current - avg90) / avg90) * 100
 
 
-current_ratio = ratio_history.iloc[-1]
-
-avg30 = ratio_history.tail(30).mean()
-
-avg90 = ratio_history.tail(90).mean()
-
-
-deviation = ((current_ratio - avg90) / avg90) * 100
+    if deviation < -10:
+        signal = "🟢 BUY ZONE"
+    elif deviation > 10:
+        signal = "🔴 EXPENSIVE"
+    else:
+        signal = "🟡 NEUTRAL"
 
 
-# Сигнал
-if deviation <= -10:
-    signal = "🟢 BUY ZONE"
-elif deviation >= 10:
-    signal = "🔴 EXPENSIVE"
-else:
-    signal = "🟡 NEUTRAL"
+    msg = f"""
+🌙 AI Market Close Report
+
+Date:
+{prices['SNDK']['date']}
 
 
-current_sndk = prices["SNDK"].iloc[-1]
-current_nbis = prices["NBIS"].iloc[-1]
+📌 Pair Trade
+
+SNDK:
+${prices['SNDK']['price']:.2f}
+
+NBIS:
+${prices['NBIS']['price']:.2f}
 
 
-message = f"""
-📊 SNDK / NBIS Monitor
+⚖️ SNDK/NBIS Ratio
 
-🟦 SanDisk (SNDK)
-${current_sndk:.2f}
+Current:
+{current:.4f}
 
-🟩 Nebius (NBIS)
-${current_nbis:.2f}
-
-
-⚖️ Ratio
-{current_ratio:.4f}
-
-
-📈 Historical average
-
-30 days:
+30D:
 {avg30:.4f}
 
-90 days:
+90D:
 {avg90:.4f}
 
-
-Deviation from 90D:
+Deviation:
 {deviation:.2f}%
 
 
@@ -129,11 +157,60 @@ Signal:
 {signal}
 
 
-🕒 Time:
+🧠 AI Basket
+
+
+NVDA:
+${prices['NVDA']['price']:.2f}
+
+MU:
+${prices['MU']['price']:.2f}
+
+TSM:
+${prices['TSM']['price']:.2f}
+
+GOOGL:
+${prices['GOOGL']['price']:.2f}
+
+AMZN:
+${prices['AMZN']['price']:.2f}
+
+
+Generated:
 {datetime.now()}
 """
 
+    send_message(msg)
 
-print(message)
 
-send_message(message)
+
+def premarket_report():
+
+    msg = """
+🌅 AI Market Pre-market Monitor
+
+Pre-market data version
+
+SNDK / NBIS
+NVDA
+MU
+TSM
+GOOGL
+AMZN
+
+Detailed pre-market integration coming next.
+"""
+
+    send_message(msg)
+
+
+
+# режим запуска
+
+mode = os.environ.get("REPORT_TYPE", "close")
+
+
+if mode == "premarket":
+    premarket_report()
+else:
+    close_report()
