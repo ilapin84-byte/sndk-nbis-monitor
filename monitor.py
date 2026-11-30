@@ -84,7 +84,7 @@ def get_stock(ticker):
 def get_sndk():
 
     close = download_close("SNDK")
-
+print(close.tail())
     date = close.index[-1]
 
     if str(date.date()) < "2026-11-25":
