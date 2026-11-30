@@ -1,6 +1,7 @@
 import yfinance as yf
 import requests
 import os
+import statistics
 from datetime import datetime
 
 
@@ -12,26 +13,37 @@ WATCHLIST = [
     "SNDK",
     "NBIS",
     "NVDA",
+    "AMD",
     "MU",
     "TSM",
     "GOOGL",
-    "AMZN"
+    "AMZN",
+    "ANT"
+]
+
+
+AI_BASKET = [
+    "NVDA",
+    "AMD",
+    "MU",
+    "TSM",
+    "GOOGL",
+    "AMZN",
+    "ANT"
 ]
 
 
 def send_message(text):
+
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
-    response = requests.post(
+    requests.post(
         url,
         json={
             "chat_id": CHAT_ID,
             "text": text
         }
     )
-
-    print(response.text)
-
 
 
 def download_close(ticker):
@@ -52,7 +64,7 @@ def download_close(ticker):
 
 
 
-def get_standard_stock(ticker):
+def get_stock(ticker):
 
     close = download_close(ticker)
 
@@ -64,23 +76,20 @@ def get_standard_stock(ticker):
     return {
         "price": price,
         "change": change,
-        "previous": previous,
         "date": close.index[-1].strftime("%Y-%m-%d")
     }
 
 
 
-# Специальный фикс SNDK
+# фикс SNDK после split
+
 def get_sndk():
 
     close = download_close("SNDK")
 
-    yahoo_date = close.index[-1]
+    date = close.index[-1]
 
-    yahoo_price = float(close.iloc[-1])
-
-    # Yahoo иногда возвращает старую цену после split
-    if str(yahoo_date.date()) < "2026-11-25":
+    if str(date.date()) < "2026-11-25":
 
         price = 85.36
         previous = 83.10
@@ -88,9 +97,9 @@ def get_sndk():
 
     else:
 
-        price = yahoo_price
+        price = float(close.iloc[-1])
         previous = float(close.iloc[-2])
-        date = yahoo_date.strftime("%Y-%m-%d")
+        date = date.strftime("%Y-%m-%d")
 
 
     change = ((price / previous) - 1) * 100
@@ -99,22 +108,15 @@ def get_sndk():
     return {
         "price": price,
         "change": change,
-        "previous": previous,
         "date": date
     }
 
 
 
-def get_ratio_history():
+def ratio_history():
 
     sndk = download_close("SNDK")
     nbis = download_close("NBIS")
-
-
-    # корректируем SNDK после split
-    if str(sndk.index[-1].date()) < "2026-11-25":
-
-        sndk.iloc[-1] = 85.36
 
 
     data = (
@@ -131,9 +133,8 @@ def get_ratio_history():
 
 
 
-# Получаем цены
-
 prices = {}
+
 
 for ticker in WATCHLIST:
 
@@ -141,13 +142,14 @@ for ticker in WATCHLIST:
         prices[ticker] = get_sndk()
 
     else:
-        prices[ticker] = get_standard_stock(ticker)
+        prices[ticker] = get_stock(ticker)
 
 
 
 # Ratio
 
-ratio = get_ratio_history()
+ratio = ratio_history()
+
 
 current_ratio = (
     prices["SNDK"]["price"]
@@ -161,18 +163,56 @@ avg30 = ratio.tail(30).mean()
 avg90 = ratio.tail(90).mean()
 
 
-deviation = ((current_ratio - avg90) / avg90) * 100
+std90 = ratio.tail(90).std()
+
+
+zscore = (
+    current_ratio - avg90
+) / std90
 
 
 
-if deviation <= -10:
+deviation = (
+    (current_ratio - avg90)
+    /
+    avg90
+) * 100
+
+
+
+if deviation < -10:
     signal = "🟢 BUY ZONE"
 
-elif deviation >= 10:
+elif deviation > 10:
     signal = "🔴 EXPENSIVE"
 
 else:
     signal = "🟡 NEUTRAL"
+
+
+
+# AI Basket
+
+basket_moves = []
+
+for ticker in AI_BASKET:
+
+    basket_moves.append(
+        prices[ticker]["change"]
+    )
+
+
+ai_average = sum(basket_moves) / len(basket_moves)
+
+
+if ai_average > 2:
+    ai_mood = "🟢 RISK ON"
+
+elif ai_average < -2:
+    ai_mood = "🔴 RISK OFF"
+
+else:
+    ai_mood = "🟡 NEUTRAL"
 
 
 
@@ -182,6 +222,7 @@ message = f"""
 
 Market data:
 {prices['SNDK']['date']}
+
 
 
 📌 Pair Trade
@@ -219,6 +260,10 @@ Deviation:
 {deviation:+.2f}%
 
 
+Z-score:
+{zscore:+.2f}
+
+
 Signal:
 {signal}
 
@@ -230,6 +275,11 @@ Signal:
 NVDA:
 ${prices['NVDA']['price']:.2f}
 ({prices['NVDA']['change']:+.2f}%)
+
+
+AMD:
+${prices['AMD']['price']:.2f}
+({prices['AMD']['change']:+.2f}%)
 
 
 MU:
@@ -250,6 +300,22 @@ ${prices['GOOGL']['price']:.2f}
 AMZN:
 ${prices['AMZN']['price']:.2f}
 ({prices['AMZN']['change']:+.2f}%)
+
+
+ANT:
+${prices['ANT']['price']:.2f}
+({prices['ANT']['change']:+.2f}%)
+
+
+
+🧠 AI Basket Average:
+
+{ai_average:+.2f}%
+
+
+Market Mood:
+
+{ai_mood}
 
 
 
