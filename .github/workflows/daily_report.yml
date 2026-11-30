@@ -1,0 +1,32 @@
+name: SNDK NBIS Daily Monitor
+
+on:
+  schedule:
+    - cron: "10 21 * * 1-5"
+
+  workflow_dispatch:
+
+jobs:
+  run-monitor:
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install packages
+        run: |
+          pip install yfinance requests
+
+      - name: Run monitor
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: |
+          python monitor.py
