@@ -11,10 +11,13 @@ CHAT_ID = os.environ["CHAT_ID"]
 def send_message(text):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
-    requests.post(url, json={
+    response = requests.post(url, json={
         "chat_id": CHAT_ID,
         "text": text
     })
+
+    print("Telegram response:")
+    print(response.text)
 
 
 sndk = yf.Ticker("SNDK")
@@ -45,5 +48,8 @@ Pre-split Ratio:
 Time:
 {datetime.now()}
 """
+
+
+print(message)
 
 send_message(message)
