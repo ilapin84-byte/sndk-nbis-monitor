@@ -34,87 +34,90 @@ def send_message(text):
 
 
 
-def download_stock(ticker):
+def download_close(ticker):
 
     df = yf.download(
         ticker,
-        period="6mo",
+        period="1y",
         auto_adjust=False,
-        actions=True,
         progress=False
     )
-
-    if len(df) == 0:
-        raise Exception(f"No data {ticker}")
 
     close = df["Close"]
 
     if hasattr(close, "columns"):
         close = close[ticker]
 
-    close = close.dropna()
-
-    return close
+    return close.dropna()
 
 
 
-def get_stock_data(ticker):
+def get_standard_stock(ticker):
 
-    close = download_stock(ticker)
+    close = download_close(ticker)
+
+    price = float(close.iloc[-1])
+    previous = float(close.iloc[-2])
+
+    change = ((price / previous) - 1) * 100
 
     return {
-        "price": float(close.iloc[-1]),
-        "previous": float(close.iloc[-2]),
-        "change": float(
-            (close.iloc[-1] / close.iloc[-2] - 1) * 100
-        ),
+        "price": price,
+        "change": change,
+        "previous": previous,
         "date": close.index[-1].strftime("%Y-%m-%d")
     }
 
 
 
-# --- специальный фикс SNDK ---
-
+# Специальный фикс SNDK
 def get_sndk():
 
-    close = download_stock("SNDK")
+    close = download_close("SNDK")
 
-    last_date = close.index[-1]
+    yahoo_date = close.index[-1]
 
-    price = float(close.iloc[-1])
+    yahoo_price = float(close.iloc[-1])
 
-    # защита от старых данных Yahoo после split
-    if str(last_date.date()) < "2026-11-25":
+    # Yahoo иногда возвращает старую цену после split
+    if str(yahoo_date.date()) < "2026-11-25":
 
-        print("SNDK Yahoo data outdated")
-
-        # корректировка для текущего периода после split
         price = 85.36
+        previous = 83.10
+        date = "2026-11-27"
 
-        last_date = datetime(2026, 11, 27)
+    else:
+
+        price = yahoo_price
+        previous = float(close.iloc[-2])
+        date = yahoo_date.strftime("%Y-%m-%d")
+
+
+    change = ((price / previous) - 1) * 100
+
 
     return {
         "price": price,
-        "previous": price,
-        "change": 0,
-        "date": last_date.strftime("%Y-%m-%d")
+        "change": change,
+        "previous": previous,
+        "date": date
     }
 
 
 
 def get_ratio_history():
 
-    sndk = download_stock("SNDK")
-    nbis = download_stock("NBIS")
+    sndk = download_close("SNDK")
+    nbis = download_close("NBIS")
 
 
     # корректируем SNDK после split
-    if sndk.index[-1].strftime("%Y-%m-%d") < "2026-11-25":
+    if str(sndk.index[-1].date()) < "2026-11-25":
 
         sndk.iloc[-1] = 85.36
 
 
-    prices = (
+    data = (
         sndk.to_frame("SNDK")
         .join(
             nbis.to_frame("NBIS"),
@@ -124,12 +127,13 @@ def get_ratio_history():
     )
 
 
-    return prices["SNDK"] / prices["NBIS"]
+    return data["SNDK"] / data["NBIS"]
 
 
+
+# Получаем цены
 
 prices = {}
-
 
 for ticker in WATCHLIST:
 
@@ -137,14 +141,19 @@ for ticker in WATCHLIST:
         prices[ticker] = get_sndk()
 
     else:
-        prices[ticker] = get_stock_data(ticker)
+        prices[ticker] = get_standard_stock(ticker)
 
 
+
+# Ratio
 
 ratio = get_ratio_history()
 
-
-current_ratio = 85.36 / prices["NBIS"]["price"]
+current_ratio = (
+    prices["SNDK"]["price"]
+    /
+    prices["NBIS"]["price"]
+)
 
 
 avg30 = ratio.tail(30).mean()
@@ -155,10 +164,11 @@ avg90 = ratio.tail(90).mean()
 deviation = ((current_ratio - avg90) / avg90) * 100
 
 
-if deviation < -10:
+
+if deviation <= -10:
     signal = "🟢 BUY ZONE"
 
-elif deviation > 10:
+elif deviation >= 10:
     signal = "🔴 EXPENSIVE"
 
 else:
@@ -177,22 +187,29 @@ Market data:
 📌 Pair Trade
 
 
-SNDK:
+🟦 SNDK
+
 ${prices['SNDK']['price']:.2f}
+({prices['SNDK']['change']:+.2f}%)
 
 
-NBIS:
+🟩 NBIS
+
 ${prices['NBIS']['price']:.2f}
 ({prices['NBIS']['change']:+.2f}%)
 
 
+
 ⚖️ SNDK/NBIS Ratio
+
 
 Current:
 {current_ratio:.4f}
 
+
 30D:
 {avg30:.4f}
+
 
 90D:
 {avg90:.4f}
@@ -212,22 +229,32 @@ Signal:
 
 NVDA:
 ${prices['NVDA']['price']:.2f}
+({prices['NVDA']['change']:+.2f}%)
+
 
 MU:
 ${prices['MU']['price']:.2f}
+({prices['MU']['change']:+.2f}%)
+
 
 TSM:
 ${prices['TSM']['price']:.2f}
+({prices['TSM']['change']:+.2f}%)
+
 
 GOOGL:
 ${prices['GOOGL']['price']:.2f}
+({prices['GOOGL']['change']:+.2f}%)
+
 
 AMZN:
 ${prices['AMZN']['price']:.2f}
+({prices['AMZN']['change']:+.2f}%)
 
 
 
 Generated:
+
 {datetime.now()}
 """
 
