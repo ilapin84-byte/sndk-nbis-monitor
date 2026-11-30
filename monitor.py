@@ -16,34 +16,65 @@ def send_message(text):
         "text": text
     })
 
-    print("Telegram response:")
     print(response.text)
 
 
-sndk = yf.Ticker("SNDK")
-nbis = yf.Ticker("NBIS")
+# Получаем историю
+sndk = yf.download("SNDK", period="1y", auto_adjust=True)
+nbis = yf.download("NBIS", period="1y", auto_adjust=True)
 
-sndk_price = sndk.fast_info["lastPrice"]
-nbis_price = nbis.fast_info["lastPrice"]
 
-ratio = sndk_price / nbis_price
-presplit_ratio = (sndk_price * 8) / nbis_price
+# Считаем ratio
+ratio_history = sndk["Close"]["SNDK"] / nbis["Close"]["NBIS"]
+
+
+current_ratio = ratio_history.iloc[-1]
+
+avg30 = ratio_history.tail(30).mean()
+avg90 = ratio_history.tail(90).mean()
+
+
+deviation = ((current_ratio - avg90) / avg90) * 100
+
+
+if deviation < -10:
+    signal = "🟢 BUY ZONE"
+elif deviation > 10:
+    signal = "🔴 EXPENSIVE"
+else:
+    signal = "🟡 NEUTRAL"
 
 
 message = f"""
 📊 SNDK / NBIS Monitor
 
-SanDisk:
-${sndk_price:.2f}
+SNDK:
+${sndk['Close']['SNDK'].iloc[-1]:.2f}
 
-Nebius:
-${nbis_price:.2f}
+NBIS:
+${nbis['Close']['NBIS'].iloc[-1]:.2f}
 
-Ratio:
-{ratio:.4f}
 
-Pre-split Ratio:
-{presplit_ratio:.3f}
+⚖️ Ratio:
+{current_ratio:.4f}
+
+
+📈 Historical average:
+
+30 days:
+{avg30:.4f}
+
+90 days:
+{avg90:.4f}
+
+
+Deviation from 90D:
+{deviation:.1f}%
+
+
+Signal:
+{signal}
+
 
 Time:
 {datetime.now()}
