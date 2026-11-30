@@ -41,78 +41,44 @@ def send_message(text):
         json={
             "chat_id": CHAT_ID,
             "text": text
-        }
+        },
+        timeout=20
     )
 
 
-def download_close(ticker):
+def get_history(ticker):
 
-    df = yf.download(
-        ticker,
+    df = yf.Ticker(ticker).history(
         period="1y",
-        auto_adjust=False,
-        progress=False
+        auto_adjust=True
     )
 
-    close = df["Close"]
-
-    if hasattr(close, "columns"):
-        close = close[ticker]
-
-    return close.dropna()
-
+    return df.dropna()
 
 
 def get_stock(ticker):
 
-    close = download_close(ticker)
+    df = get_history(ticker)
+
+    close = df["Close"]
 
     price = float(close.iloc[-1])
     previous = float(close.iloc[-2])
 
-    change = ((price / previous) - 1) * 100
+    change = (
+        (price / previous) - 1
+    ) * 100
 
     return {
         "price": price,
         "change": change
     }
-
-
-
-# SNDK fix
-
-def get_sndk():
-
-    close = download_close("SNDK")
-
-    date = close.index[-1]
-
-    if str(date.date()) < "2026-11-25":
-
-        price = 85.36
-        previous = 83.10
-
-    else:
-
-        price = float(close.iloc[-1])
-        previous = float(close.iloc[-2])
-
-
-    change = ((price / previous) - 1) * 100
-
-
-    return {
-        "price": price,
-        "change": change
-    }
-
 
 
 def get_ratio_history():
 
-    sndk = download_close("SNDK")
-    nbis = download_close("NBIS")
-
+    sndk = get_history("SNDK")["Close"]
+    nbis = get_history("NBIS")["Close"]
 
     data = (
         sndk.to_frame("SNDK")
@@ -123,9 +89,7 @@ def get_ratio_history():
         .dropna()
     )
 
-
     return data["SNDK"] / data["NBIS"]
-
 
 
 prices = {}
@@ -133,12 +97,11 @@ prices = {}
 
 for ticker in WATCHLIST:
 
-    if ticker == "SNDK":
-        prices[ticker] = get_sndk()
+    prices[ticker] = get_stock(ticker)
 
-    else:
-        prices[ticker] = get_stock(ticker)
-
+# =========================
+# Ratio calculations
+# =========================
 
 
 ratio = get_ratio_history()
@@ -151,7 +114,7 @@ current_ratio = (
 )
 
 
-previous_ratio = ratio.iloc[-2]
+previous_ratio = float(ratio.iloc[-2])
 
 
 ratio_daily_change = (
@@ -160,7 +123,16 @@ ratio_daily_change = (
 
 
 
-if ratio_daily_change > 0:
+# Relative performance
+
+relative_strength = (
+    prices["SNDK"]["change"]
+    -
+    prices["NBIS"]["change"]
+)
+
+
+if relative_strength > 0:
 
     ratio_trend = "📈 SNDK outperforming NBIS"
 
@@ -170,17 +142,27 @@ else:
 
 
 
-avg30 = ratio.tail(30).mean()
+# Historical statistics
 
-avg90 = ratio.tail(90).mean()
+avg30 = float(
+    ratio.tail(30).mean()
+)
 
 
-std90 = ratio.tail(90).std()
+avg90 = float(
+    ratio.tail(90).mean()
+)
+
+
+std90 = float(
+    ratio.tail(90).std()
+)
 
 
 zscore = (
     current_ratio - avg90
 ) / std90
+
 
 
 deviation = (
@@ -191,96 +173,186 @@ deviation = (
 
 
 
-if deviation < -10:
+# Percentile
+
+percentile = (
+    (ratio.tail(90) < current_ratio)
+    .sum()
+    /
+    len(ratio.tail(90))
+) * 100
+
+
+
+# Signal
+
+if zscore <= -2:
+
     signal = "🟢 BUY ZONE"
 
-elif deviation > 10:
-    signal = "🔴 EXPENSIVE"
+elif zscore >= 2:
+
+    signal = "🔴 EXTREME"
 
 else:
+
     signal = "🟡 NEUTRAL"
 
 
 
+# =========================
 # AI Basket
+# =========================
 
-moves = []
+
+ai_moves = []
+
 
 for ticker in AI_BASKET:
-    moves.append(prices[ticker]["change"])
+
+    ai_moves.append(
+        prices[ticker]["change"]
+    )
 
 
-ai_average = sum(moves) / len(moves)
+ai_average = (
+    sum(ai_moves)
+    /
+    len(ai_moves)
+)
+
+
+
+top_ai = max(
+    AI_BASKET,
+    key=lambda x: prices[x]["change"]
+)
+
+
+worst_ai = min(
+    AI_BASKET,
+    key=lambda x: prices[x]["change"]
+)
+
 
 
 if ai_average > 2:
+
     ai_mood = "🟢 RISK ON"
 
 elif ai_average < -2:
+
     ai_mood = "🔴 RISK OFF"
 
 else:
+
     ai_mood = "🟡 NEUTRAL"
 
+id="8k9q2m"
+# =========================
+# Telegram Report
+# =========================
 
 
 message = f"""
 🌙 AI Market Close Report
 
 
+📅 Date:
+{datetime.now().strftime("%Y-%m-%d")}
+
+
+━━━━━━━━━━━━━━━━━━
+
+
 📌 Pair Trade
 
 
-SNDK:
+🟦 SNDK
+
 ${prices['SNDK']['price']:.2f}
 ({prices['SNDK']['change']:+.2f}%)
 
 
-NBIS:
+🟩 NBIS
+
 ${prices['NBIS']['price']:.2f}
 ({prices['NBIS']['change']:+.2f}%)
 
 
 
-⚖️ SNDK/NBIS Ratio
+━━━━━━━━━━━━━━━━━━
+
+
+⚖️ SNDK / NBIS Ratio
 
 
 Current:
+
 {current_ratio:.4f}
 
 
 Previous day:
+
 {previous_ratio:.4f}
 
 
 Daily change:
+
 {ratio_daily_change:+.2f}%
 
 
+
+Relative strength:
+
+{relative_strength:+.2f}%
+
+
 Trend:
+
 {ratio_trend}
 
 
 
+━━━━━━━━━━━━━━━━━━
+
+
+📊 Historical
+
+
 30D:
+
 {avg30:.4f}
 
 
 90D:
+
 {avg90:.4f}
 
 
 Deviation:
+
 {deviation:+.2f}%
 
 
 Z-score:
+
 {zscore:+.2f}
 
 
+Percentile:
+
+{percentile:.0f}%
+
+
+
 Signal:
+
 {signal}
 
+
+
+━━━━━━━━━━━━━━━━━━
 
 
 🧠 AI Basket
@@ -322,12 +394,55 @@ ${prices['ANT']['price']:.2f}
 
 
 
+━━━━━━━━━━━━━━━━━━
+
+
+🚀 Top AI Performer:
+
+{top_ai}
+
+{prices[top_ai]['change']:+.2f}%
+
+
+
+📉 Weakest AI Performer:
+
+{worst_ai}
+
+{prices[worst_ai]['change']:+.2f}%
+
+
+
 AI Basket Average:
+
 {ai_average:+.2f}%
 
 
 AI Mood:
+
 {ai_mood}
+
+
+
+━━━━━━━━━━━━━━━━━━
+
+
+🤖 AI Summary
+
+
+SNDK/NBIS:
+
+{ratio_trend}
+
+
+AI sector:
+
+{ai_mood}
+
+
+Leader:
+
+{top_ai}
 
 
 
@@ -338,5 +453,6 @@ Generated:
 
 
 print(message)
+
 
 send_message(message)
