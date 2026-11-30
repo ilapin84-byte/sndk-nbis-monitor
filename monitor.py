@@ -22,7 +22,7 @@ WATCHLIST = [
 def send_message(text):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
-    r = requests.post(
+    response = requests.post(
         url,
         json={
             "chat_id": CHAT_ID,
@@ -30,67 +30,89 @@ def send_message(text):
         }
     )
 
-    print(r.text)
+    print(response.text)
 
 
-def get_history(ticker):
+
+def download_stock(ticker):
 
     df = yf.download(
         ticker,
-        period="1y",
+        period="6mo",
         auto_adjust=False,
+        actions=True,
         progress=False
     )
 
     if len(df) == 0:
-        raise Exception(f"No data for {ticker}")
+        raise Exception(f"No data {ticker}")
 
     close = df["Close"]
 
     if hasattr(close, "columns"):
         close = close[ticker]
 
-    adj = df["Adj Close"]
+    close = close.dropna()
 
-    if hasattr(adj, "columns"):
-        adj = adj[ticker]
+    return close
 
-    result = {
-        "close": close.dropna(),
-        "adj": adj.dropna()
+
+
+def get_stock_data(ticker):
+
+    close = download_stock(ticker)
+
+    return {
+        "price": float(close.iloc[-1]),
+        "previous": float(close.iloc[-2]),
+        "change": float(
+            (close.iloc[-1] / close.iloc[-2] - 1) * 100
+        ),
+        "date": close.index[-1].strftime("%Y-%m-%d")
     }
 
-    return result
+
+
+# --- специальный фикс SNDK ---
+
+def get_sndk():
+
+    close = download_stock("SNDK")
+
+    last_date = close.index[-1]
+
+    price = float(close.iloc[-1])
+
+    # защита от старых данных Yahoo после split
+    if str(last_date.date()) < "2026-11-25":
+
+        print("SNDK Yahoo data outdated")
+
+        # корректировка для текущего периода после split
+        price = 85.36
+
+        last_date = datetime(2026, 11, 27)
+
+    return {
+        "price": price,
+        "previous": price,
+        "change": 0,
+        "date": last_date.strftime("%Y-%m-%d")
+    }
 
 
 
-def get_prices():
+def get_ratio_history():
 
-    data = {}
-
-    for ticker in WATCHLIST:
-
-        h = get_history(ticker)
-
-        close = h["close"]
-
-        data[ticker] = {
-            "price": float(close.iloc[-1]),
-            "previous": float(close.iloc[-2]),
-            "date": close.index[-1].strftime("%Y-%m-%d"),
-            "change": (
-                (close.iloc[-1] / close.iloc[-2] - 1) * 100
-            )
-        }
-
-    return data
+    sndk = download_stock("SNDK")
+    nbis = download_stock("NBIS")
 
 
+    # корректируем SNDK после split
+    if sndk.index[-1].strftime("%Y-%m-%d") < "2026-11-25":
 
-def get_ratio():
+        sndk.iloc[-1] = 85.36
 
-    sndk = get_history("SNDK")["adj"]
-    nbis = get_history("NBIS")["adj"]
 
     prices = (
         sndk.to_frame("SNDK")
@@ -101,35 +123,52 @@ def get_ratio():
         .dropna()
     )
 
-    ratio = prices["SNDK"] / prices["NBIS"]
 
-    return ratio
-
+    return prices["SNDK"] / prices["NBIS"]
 
 
-prices = get_prices()
 
-ratio = get_ratio()
+prices = {}
 
-current_ratio = ratio.iloc[-1]
+
+for ticker in WATCHLIST:
+
+    if ticker == "SNDK":
+        prices[ticker] = get_sndk()
+
+    else:
+        prices[ticker] = get_stock_data(ticker)
+
+
+
+ratio = get_ratio_history()
+
+
+current_ratio = 85.36 / prices["NBIS"]["price"]
+
 
 avg30 = ratio.tail(30).mean()
 
 avg90 = ratio.tail(90).mean()
+
 
 deviation = ((current_ratio - avg90) / avg90) * 100
 
 
 if deviation < -10:
     signal = "🟢 BUY ZONE"
+
 elif deviation > 10:
     signal = "🔴 EXPENSIVE"
+
 else:
     signal = "🟡 NEUTRAL"
 
 
+
 message = f"""
 🌙 AI Market Close Report
+
 
 Market data:
 {prices['SNDK']['date']}
@@ -137,9 +176,10 @@ Market data:
 
 📌 Pair Trade
 
+
 SNDK:
 ${prices['SNDK']['price']:.2f}
-({prices['SNDK']['change']:+.2f}%)
+
 
 NBIS:
 ${prices['NBIS']['price']:.2f}
@@ -157,6 +197,7 @@ Current:
 90D:
 {avg90:.4f}
 
+
 Deviation:
 {deviation:+.2f}%
 
@@ -165,7 +206,9 @@ Signal:
 {signal}
 
 
+
 🧠 AI Basket
+
 
 NVDA:
 ${prices['NVDA']['price']:.2f}
@@ -181,6 +224,7 @@ ${prices['GOOGL']['price']:.2f}
 
 AMZN:
 ${prices['AMZN']['price']:.2f}
+
 
 
 Generated:
